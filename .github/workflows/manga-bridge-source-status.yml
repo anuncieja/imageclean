@@ -1,4 +1,4 @@
-name: Manga Bridge - public homepage HTTP diagnostics
+name: Manga Bridge - public rendered layout validation
 on:
   push:
     branches: [manga-bridge-source-status]
@@ -6,22 +6,75 @@ on:
       - '.github/workflows/manga-bridge-source-status.yml'
 permissions: {}
 jobs:
-  probe:
+  layout:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
-      - name: One HEAD per domain - no redirects or content
+      - name: Install standard browser for public layout checks
+        run: |
+          mkdir -p /tmp/mb-layout
+          cd /tmp/mb-layout
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install chromium
+      - name: Inspect only rendered layout and counts, no manga media downloads
         shell: bash
         run: |
-          set -eu
-          headers=$(mktemp)
-          trap 'rm -f "$headers"' EXIT
-          for url in 'https://lycantoons.com/' 'https://vegitoons.black/'; do
-            printf '\nTARGET=%s\n' "$url"
-            : > "$headers"
-            rc=0
-            curl --silent --show-error --head --connect-timeout 5 --max-time 15 --dump-header "$headers" --output /dev/null --write-out 'HTTP=%{http_code} TOTAL_SECONDS=%{time_total}\n' "$url" || rc=$?
-            printf 'CURL_EXIT=%s\n' "$rc"
-            grep -iE '^(HTTP/|date:|server:|content-type:|cf-mitigated:|cf-ray:|retry-after:|location:)' "$headers" || true
-          done
-          echo 'Diagnostic only. No content collection, authentication, challenge solving or retries.'
+          cd /tmp/mb-layout
+          cat > probe.cjs <<'JS'
+          const { chromium } = require('playwright');
+          (async () => {
+            const browser = await chromium.launch({headless:true});
+            for (const group of [
+              {source:'zinnes',urls:['https://www.zinnes.com.br/','https://www.zinnes.com.br/obra/825/quantos-passos','https://www.zinnes.com.br/3492/page']},
+              {source:'vegitoons',urls:['https://vegitoons.black/','https://vegitoons.black/busca','https://www.vegitoons.black/capitulo/475058']}
+            ]) {
+              const ctx = await browser.newContext({acceptDownloads:false});
+              await ctx.route('**/*', async route => {
+                const req=route.request();
+                if (['image','media','font'].includes(req.resourceType()) || !['GET','HEAD'].includes(req.method())) return route.abort();
+                return route.continue();
+              });
+              const page=await ctx.newPage();
+              for (const url of group.urls) {
+                try {
+                  const res=await page.goto(url,{waitUntil:'domcontentloaded',timeout:16000});
+                  const status=res?.status()??0;
+                  const challenge=res?.headers()['cf-mitigated']??'';
+                  if(status===401||status===403||status===429||challenge==='challenge'){
+                    console.log('LAYOUT '+JSON.stringify({source:group.source,url,status,challenge,stopped:true}));
+                    break;
+                  }
+                  await page.waitForTimeout(4500);
+                  const shape=await page.evaluate(() => {
+                    const text=document.body?.innerText??'';
+                    const visible=e=>e.getClientRects().length>0;
+                    const links=[...document.querySelectorAll('a[href]')].filter(visible);
+                    const paths=links.map(e=>{try{return new URL(e.href).pathname;}catch{return '';}});
+                    return {
+                      challenge:/just a moment|checking your browser|verify you are human/i.test(document.title+' '+text.slice(0,500)),
+                      error:/algo deu errado|não foi possível carregar|access denied/i.test(text.slice(0,2000)),
+                      welcome:/bem-vindo\(a\) ao vegitoons/i.test(text.slice(0,2000)),
+                      main:!!document.querySelector('main'),
+                      heading_count:[...document.querySelectorAll('h1,h2,h3')].filter(visible).length,
+                      work_links:paths.filter(p=>/^\/(?:obra|obras)\//i.test(p)).length,
+                      chapter_links:paths.filter(p=>/^\/capitulo\//i.test(p)||/^\/\d+\/page\/?$/i.test(p)).length,
+                      image_elements:[...document.querySelectorAll('img')].filter(visible).length,
+                      canvas_elements:document.querySelectorAll('canvas').length,
+                      chapter_label:/cap[ií]tulos publicados/i.test(text),
+                      author_label:/autor:/i.test(text),
+                      body_characters:text.length
+                    };
+                  });
+                  console.log('LAYOUT '+JSON.stringify({source:group.source,url,status,final_url:page.url(),...shape}));
+                  if(shape.challenge)break;
+                } catch(e) {
+                  console.log('LAYOUT '+JSON.stringify({source:group.source,url,error:e.name,stopped:true}));
+                  break;
+                }
+              }
+              await ctx.close();
+            }
+            await browser.close();
+          })().catch(e=>{console.error(e.name);process.exitCode=1});
+          JS
+          node probe.cjs
