@@ -1,0 +1,21 @@
+name: Manga Bridge - single HTTP availability diagnostic
+on:
+  push:
+    branches: [manga-bridge-source-status]
+    paths:
+      - '.github/workflows/manga-bridge-source-status.yml'
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: One HEAD request - no redirects, retries, content or challenge solving
+        shell: bash
+        run: |
+          set -eu
+          headers=$(mktemp)
+          trap 'rm -f "$headers"' EXIT
+          curl --silent --show-error --head --connect-timeout 5 --max-time 15 --dump-header "$headers" --output /dev/null --write-out 'HTTP=%{http_code} TOTAL_SECONDS=%{time_total}\n' 'https://mangalivre.blog/manga/'
+          grep -iE '^(HTTP/|date:|server:|content-type:|cf-mitigated:|cf-ray:|retry-after:)' "$headers" || true
+          echo 'Diagnostic only. No content collection, authentication, or further requests.'
