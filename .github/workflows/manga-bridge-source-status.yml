@@ -16,7 +16,7 @@ jobs:
           set -eu
           headers=$(mktemp)
           trap 'rm -f "$headers"' EXIT
-          for url in 'https://www.zinnes.com.br/' 'https://mangasbrasil.com.br/' 'https://mangalivre.lat/'; do
+          for url in 'https://lycantoons.com/' 'https://vegitoons.black/'; do
             printf '\nTARGET=%s\n' "$url"
             : > "$headers"
             rc=0
