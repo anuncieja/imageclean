@@ -1,4 +1,4 @@
-name: Manga Bridge - single HTTP availability diagnostic
+name: Manga Bridge - public homepage HTTP diagnostics
 on:
   push:
     branches: [manga-bridge-source-status]
@@ -10,12 +10,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: One HEAD request - no redirects, retries, content or challenge solving
+      - name: One HEAD per domain - no redirects or content
         shell: bash
         run: |
           set -eu
           headers=$(mktemp)
           trap 'rm -f "$headers"' EXIT
-          curl --silent --show-error --head --connect-timeout 5 --max-time 15 --dump-header "$headers" --output /dev/null --write-out 'HTTP=%{http_code} TOTAL_SECONDS=%{time_total}\n' 'https://mangalivre.blog/manga/'
-          grep -iE '^(HTTP/|date:|server:|content-type:|cf-mitigated:|cf-ray:|retry-after:)' "$headers" || true
-          echo 'Diagnostic only. No content collection, authentication, or further requests.'
+          for url in 'https://www.zinnes.com.br/' 'https://mangasbrasil.com.br/' 'https://mangalivre.lat/'; do
+            printf '\nTARGET=%s\n' "$url"
+            : > "$headers"
+            rc=0
+            curl --silent --show-error --head --connect-timeout 5 --max-time 15 --dump-header "$headers" --output /dev/null --write-out 'HTTP=%{http_code} TOTAL_SECONDS=%{time_total}\n' "$url" || rc=$?
+            printf 'CURL_EXIT=%s\n' "$rc"
+            grep -iE '^(HTTP/|date:|server:|content-type:|cf-mitigated:|cf-ray:|retry-after:|location:)' "$headers" || true
+          done
+          echo 'Diagnostic only. No content collection, authentication, challenge solving or retries.'
