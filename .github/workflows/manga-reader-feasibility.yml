@@ -1,0 +1,52 @@
+name: Manga public catalogue feasibility
+on:
+  push:
+    branches: [test/manga-reader-feasibility]
+    paths: [.github/workflows/manga-reader-feasibility.yml]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: Zinnes
+            url: https://www.zinnes.com.br/descobrir/categorias
+          - source: Vegitoons
+            url: https://vegitoons.black/busca
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TARGET: ${{ matrix.url }}
+      SOURCE: ${{ matrix.source }}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Open public catalogue
+        run: |
+          npm install --no-save playwright
+          npx playwright install chromium
+          node <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({chromiumSandbox:true});
+            try {
+              const page=await browser.newPage({serviceWorkers:'block',acceptDownloads:false});
+              const hosts=process.env.SOURCE==='Zinnes'?['www.zinnes.com.br','zinnes.com.br','apizinnes.com.br']:['vegitoons.black','www.vegitoons.black','api.vegitoons.black'];
+              await page.route('**/*',r=>{
+                const u=new URL(r.request().url());
+                return u.protocol==='https:'&&hosts.includes(u.hostname)&&['GET','HEAD','OPTIONS'].includes(r.request().method())?r.continue():r.abort();
+              });
+              const blocked=new Set();
+              page.on('response',res=>{if(['document','xhr','fetch'].includes(res.request().resourceType())&&[401,403,429].includes(res.status()))blocked.add(res.status());});
+              const res=await page.goto(process.env.TARGET,{waitUntil:'domcontentloaded',timeout:25000});
+              console.log('CATALOG_HTTP='+res?.status());
+              if(res?.status()!==200)throw Error('Catalogue unavailable');
+              const guest=page.getByRole('button',{name:/^continuar sem login$/i});
+              if(process.env.SOURCE==='Vegitoons'){try{await guest.click({timeout:4000});}catch{}}
+              let count=0;
+              try {await page.locator('a[href^="/obra/"]').first().waitFor({state:'attached',timeout:15000}); count=await page.locator('a[href^="/obra/"]').count();} catch {}
+              console.log('WORK_LINKS='+count+' SUBREQUEST_DENIALS='+[...blocked].join(','));
+              if(!count)throw Error('No public work links rendered');
+            } finally {await browser.close();}
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          JS
