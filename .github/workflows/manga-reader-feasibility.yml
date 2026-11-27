@@ -43,6 +43,20 @@ jobs:
               console.log('CATALOG_HTTP='+res?.status());
               if(res?.status()!==200)throw Error('Catalogue unavailable');
               const guest=page.getByRole('button',{name:/^continuar sem login$/i});
+              if(process.env.SOURCE==='Zinnes'){
+                const work=await works.first().evaluate(a=>a.href);
+                const wr=await page.goto(work,{waitUntil:'domcontentloaded',timeout:20000});
+                console.log('WORK_HTTP='+wr?.status());
+                if(wr?.status()!==200)throw Error('Work HTTP failed');
+                const cards=page.locator('article[aria-label^="Abrir cap" i]');
+                await cards.first().waitFor({state:'visible',timeout:15000});
+                console.log('CHAPTER_CARDS='+await cards.count());
+                await cards.first().click();
+                await page.waitForURL(u=>/^\/[0-9]+\/page\/?$/.test(u.pathname),{timeout:12000});
+                const im=page.locator('.read-vertical img.responsive-image');
+                await im.first().waitFor({state:'attached',timeout:12000});
+                console.log('NUMBERED_IMAGES_IN_DOM='+await im.count());
+              }
               if(process.env.SOURCE==='Vegitoons'){try{await guest.click({timeout:4000});}catch{}}
               const works=page.locator('a[href^="/obra/"], a[href^="'+new URL(process.env.TARGET).origin+'/obra/"]');
               try {await works.first().waitFor({state:'attached',timeout:26000});}catch{}
