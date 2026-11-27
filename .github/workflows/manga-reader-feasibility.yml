@@ -25,7 +25,6 @@ jobs:
         run: |
           npm install --no-save playwright
           google-chrome --version
-          echo "CATALOG_DIRECT_HTTP=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$TARGET" || true)"
           node <<'JS'
           const {chromium}=require('playwright');
           (async()=>{
@@ -38,16 +37,36 @@ jobs:
                 return u.protocol==='https:'&&hosts.includes(u.hostname)&&['GET','HEAD','OPTIONS'].includes(r.request().method())?r.continue():r.abort();
               });
               const blocked=new Set();
+              page.on('requestfailed',r=>{if(['document','script','xhr','fetch'].includes(r.resourceType())) console.log('RESOURCE_FAILURE='+new URL(r.url()).hostname+' '+r.failure()?.errorText);});
               page.on('response',res=>{if(['document','xhr','fetch'].includes(res.request().resourceType())&&[401,403,429].includes(res.status()))blocked.add(res.status());});
               const res=await page.goto(process.env.TARGET,{waitUntil:'domcontentloaded',timeout:25000});
               console.log('CATALOG_HTTP='+res?.status());
               if(res?.status()!==200)throw Error('Catalogue unavailable');
               const guest=page.getByRole('button',{name:/^continuar sem login$/i});
               if(process.env.SOURCE==='Vegitoons'){try{await guest.click({timeout:4000});}catch{}}
-              let count=0;
-              try {await page.locator('a[href^="/obra/"]').first().waitFor({state:'attached',timeout:15000}); count=await page.locator('a[href^="/obra/"]').count();} catch {}
+              const works=page.locator('a[href^="/obra/"], a[href^="'+new URL(process.env.TARGET).origin+'/obra/"]');
+              try {await works.first().waitFor({state:'attached',timeout:26000});}catch{}
+              const count=await works.count();
               console.log('WORK_LINKS='+count+' SUBREQUEST_DENIALS='+[...blocked].join(','));
               if(!count)throw Error('No public work links rendered');
+              if(process.env.SOURCE==='Vegitoons'){
+                const work=await works.first().evaluate(a=>a.href);
+                if(!hosts.includes(new URL(work).hostname))throw Error('Unexpected work host');
+                const wr=await page.goto(work,{waitUntil:'domcontentloaded',timeout:20000});
+                console.log('WORK_HTTP='+wr?.status());
+                if(wr?.status()!==200)throw Error('Work HTTP failed');
+                const ch=page.locator('a[href^="/capitulo/"]');
+                await ch.first().waitFor({state:'attached',timeout:13000});
+                console.log('CHAPTER_LINKS='+await ch.count());
+                const chapter=await ch.first().evaluate(a=>a.href);
+                if(!hosts.includes(new URL(chapter).hostname))throw Error('Unexpected chapter host');
+                const cr=await page.goto(chapter,{waitUntil:'domcontentloaded',timeout:18000});
+                console.log('CHAPTER_HTTP='+cr?.status());
+                if(cr?.status()!==200)throw Error('Chapter HTTP failed');
+                const im=page.locator('img[alt^="Página "]');
+                await im.first().waitFor({state:'attached',timeout:12000});
+                console.log('NUMBERED_IMAGES_IN_DOM='+await im.count());
+              }
             } finally {await browser.close();}
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           JS
