@@ -43,6 +43,12 @@ jobs:
               console.log('CATALOG_HTTP='+res?.status());
               if(res?.status()!==200)throw Error('Catalogue unavailable');
               const guest=page.getByRole('button',{name:/^continuar sem login$/i});
+              if(process.env.SOURCE==='Vegitoons'){try{await guest.click({timeout:4000});}catch{}}
+              const works=page.locator('a[href^="/obra/"], a[href^="'+new URL(process.env.TARGET).origin+'/obra/"]');
+              try {await works.first().waitFor({state:'attached',timeout:26000});}catch{}
+              const count=await works.count();
+              console.log('WORK_LINKS='+count+' SUBREQUEST_DENIALS='+[...blocked].join(','));
+              if(!count)throw Error('No public work links rendered');
               if(process.env.SOURCE==='Zinnes'){
                 const work=await works.first().evaluate(a=>a.href);
                 const wr=await page.goto(work,{waitUntil:'domcontentloaded',timeout:20000});
@@ -57,12 +63,6 @@ jobs:
                 await im.first().waitFor({state:'attached',timeout:12000});
                 console.log('NUMBERED_IMAGES_IN_DOM='+await im.count());
               }
-              if(process.env.SOURCE==='Vegitoons'){try{await guest.click({timeout:4000});}catch{}}
-              const works=page.locator('a[href^="/obra/"], a[href^="'+new URL(process.env.TARGET).origin+'/obra/"]');
-              try {await works.first().waitFor({state:'attached',timeout:26000});}catch{}
-              const count=await works.count();
-              console.log('WORK_LINKS='+count+' SUBREQUEST_DENIALS='+[...blocked].join(','));
-              if(!count)throw Error('No public work links rendered');
               if(process.env.SOURCE==='Vegitoons'){
                 const work=await works.first().evaluate(a=>a.href);
                 if(!hosts.includes(new URL(work).hostname))throw Error('Unexpected work host');
